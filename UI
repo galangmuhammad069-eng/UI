@@ -1,4 +1,4 @@
-local ROOXHUB = {Version = "1.0.1"}
+local ROOXHUB = {Version = "1.0.2"}
 local Players, TweenService, UIS, RunService = game:GetService("Players"), game:GetService("TweenService"), game:GetService("UserInputService"), game:GetService("RunService")
 local Http, TextService, GuiService, Lighting = game:GetService("HttpService"), game:GetService("TextService"), game:GetService("GuiService"), game:GetService("Lighting")
 
@@ -1393,9 +1393,18 @@ function ROOXHUB:CreateWindow(C)
     local conns = {}
     local function bind(sig, fn) local c = sig:Connect(fn) conns[#conns + 1] = c return c end
     local blurFx = nil
+    -- ONUNLOAD: dipanggil SEKALI saat GUI dihancurkan (tombol "Unload UI", Window:Destroy, re-run).
+    local unloadFn = C.OnUnload
+    local unloadFired = false
+    local function fireUnload()
+        if unloadFired then return end
+        unloadFired = true
+        if type(unloadFn) == "function" then pcall(unloadFn) end
+    end
     gui.Destroying:Connect(function()
         for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
         if blurFx then pcall(function() blurFx:Destroy() end) end
+        fireUnload()
     end)
 
     -- CONFIG: nilai komponen ber-Flag disimpan otomatis per game. Nama file = NAMA GAME: ROOXHUB_HUB/configs/<Nama Game>.lua (isi tetap JSON)
@@ -1624,6 +1633,7 @@ function ROOXHUB:CreateWindow(C)
     -- SHELL + WINDOW
     ------------------------------------------------------------------
     local Window = {Tabs = {}, Flags = Reg, Gui = gui, PlaceId = placeId, GameId = gameId}
+    function Window:SetUnload(fn) unloadFn = fn end
     local shell = new("Frame", {Name = "Shell", BackgroundTransparency = 1, Visible = false}, root)
     local wsh = shadow(shell)
     local win = new("Frame", {Name = "Window", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(1, 1),
@@ -5167,6 +5177,38 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 end
             end)
         end})
+        -- AUTO EXECUTE: jalankan ulang loader setelah teleport (server hop / auto rejoin).
+        local AUTOEXEC_URL = "https://raw.githubusercontent.com/ZoraRox/RooxHub/refs/heads/main/RooxHub_Loader.lua"
+        local AUTOEXEC_DELAY = 4
+        local function buildAutoExec()
+            return 'task.wait(' .. AUTOEXEC_DELAY .. ')\n'
+                .. 'local _ok,_err = pcall(function()\n'
+                .. '    loadstring(game:HttpGet("' .. AUTOEXEC_URL .. '"))()\n'
+                .. 'end)\n'
+                .. 'if not _ok then warn("[RooxHub AutoExec] " .. tostring(_err)) end'
+        end
+        local function clearTeleportQueue()
+            local c = clear_teleport_queue or clearteleportqueue or clear_tp_queue or cleartpqueue
+            if c then pcall(c) end
+        end
+        local function queueAutoExec()
+            local q = queue_on_teleport or queueonteleport or queue_on_tp or queueontp or (syn and syn.queue_on_teleport)
+            if not q then return false end
+            return pcall(q, buildAutoExec())
+        end
+        g4:Toggle({Title = "Auto execute on hop/rejoin", Desc = "Re-run RooxHub loader " .. AUTOEXEC_DELAY .. "s after every teleport (server hop / rejoin)", Flag = "AutoExecute", Default = false,
+            Callback = function(v)
+                if v then
+                    clearTeleportQueue()
+                    if queueAutoExec() then
+                        notify("Auto execute", "Aktif: loader jalan " .. AUTOEXEC_DELAY .. "s setelah teleport", T.accent, 3)
+                    else
+                        notify("Auto execute", "Executor tidak mendukung queue_on_teleport", T.bad, 3)
+                    end
+                else
+                    clearTeleportQueue()
+                end
+            end})
         g4:Toggle({Title = "Streamer mode", Desc = "Hide your name, ID and avatar in this UI", Flag = "StreamerMode", Default = false,
             Callback = function() Stream.apply() end})
         g4:Button({Title = "Copy config", Desc = "Copy this game's config (JSON) to the clipboard", Callback = function()
