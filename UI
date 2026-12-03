@@ -29,7 +29,17 @@ local LOGO, LOGOCHAR, LOGONAME = DEFAULT_LOGO, "S", "ROOXHUB"
 local WORDMARK_IMAGE = "rbxassetid://129625441686516" -- wordmark ROOXHUB (gambar). Kosongkan "" untuk pakai teks.
 -- margin transparan di dalam PNG wordmark (fraksi kanvas) supaya tulisan mengisi pas:
 local WM_CX, WM_CW, WM_CANVAS_ASPECT = 0.0619, 0.8786, 420 / 235
-local function imageLoads(obj) -- true kalau gambar berhasil dimuat (dipakai untuk fallback ke teks)
+local function imageLoads(obj) -- true kalau gambar benar-benar termuat (dipakai untuk fallback ke teks)
+    if not obj then return false end
+    -- Jalur andal: ImageLabel.IsLoaded (tunggu sampai gambar termuat)
+    if obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+        if obj.IsLoaded ~= nil then
+            local t0 = os.clock()
+            while obj.Parent and obj.IsLoaded == false and os.clock() - t0 < 3 do task.wait(0.1) end
+            return obj.Parent ~= nil and obj.IsLoaded == true
+        end
+    end
+    -- Fallback lama: PreloadAsync (bentuk callback, bisa tidak terpanggil)
     local ok = false
     pcall(function()
         local cp = game:GetService("ContentProvider") :: any
