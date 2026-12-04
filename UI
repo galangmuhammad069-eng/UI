@@ -5129,12 +5129,28 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             Callback = function(v)
                 if afkConn then afkConn:Disconnect() afkConn = nil end
                 if not v then return end
-                afkConn = LPS.Idled:Connect(function()
+                -- Real: VirtualUser:ClickButton* tidak menghasilkan input nyata (tidak
+                -- memicu UIS.InputBegan), jadi idle tidak ter-reset. VirtualInputManager
+                -- menaikkan input asli -> pakai itu. Nudge via touch di luar layar supaya
+                -- tidak berefek ke gameplay. Plus loop tiap 60s sebagai backstop.
+                local VIM = game:GetService("VirtualInputManager")
+                local nudging = false
+                local function nudge()
+                    if nudging then return end
+                    nudging = true
                     pcall(function()
-                        local VU = game:GetService("VirtualUser")
-                        VU:CaptureController()
-                        VU:ClickButton2(Vector2.new())
+                        VIM:SendTouchEvent(1, 0, 20000, 20000)
+                        VIM:SendTouchEvent(1, 2, 20000, 20000)
                     end)
+                    nudging = false
+                end
+                afkConn = LPS.Idled:Connect(nudge)
+                task.spawn(function()
+                    while afkConn do
+                        task.wait(60)
+                        if not afkConn then break end
+                        nudge()
+                    end
                 end)
             end})
         local rejoinConn, rejoinTok = nil, 0
