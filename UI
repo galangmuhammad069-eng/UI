@@ -52,6 +52,10 @@ end
 -- CHAT: isi URL Firebase Realtime Database di sini (atau lewat CreateWindow({ChatUrl = "..."})). Contoh: "https://nama-project-default-rtdb.firebaseio.com"
 local CHAT_URL = "https://rooxhb-a1f9b-default-rtdb.asia-southeast1.firebasedatabase.app"
 
+-- DISCORD: link invite yang di-copy ke clipboard saat tombol "Join Discord" di Dashboard diklik.
+-- Bisa juga lewat CreateWindow({Discord = "https://discord.gg/..."}).
+local DISCORD_URL = "https://discord.gg/7rQmEenAdk"
+
 -- BANNER: banner ROOXHUB (logo kucing + wordmark + tagline "Invictus") di pojok kiri atas sidebar, logo-nya WARNANYA IKUT TEMA.
 -- Dibuat dari 2 lapis PNG (base64 di PALING BAWAH file): BANNER_B64 = lapisan tint (logo kucing + orbit) yang diwarnai aksen tema, BANNER_B64S = wordmark + tagline putih (tetap).
 -- Dipakai otomatis kalau C.Logo / C.LogoUrl kosong. Opsi: CreateWindow({Banner = false}) matikan, CreateWindow({Banner = "rbxassetid://ID"}) pakai gambar sendiri (warna tidak ikut tema),
@@ -3509,14 +3513,6 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 themeFns[#themeFns + 1] = function() ic.tint(T.accentL, 0) end
                 return b
             end
-            local function pill(parent, txt, col, x, y, themed) -- badge kecil, mengembalikan x berikutnya
-                local w = textW(txt, 9) + 24
-                local f = new("Frame", {Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, 18), BackgroundColor3 = col, BackgroundTransparency = 0.78, BorderSizePixel = 0}, parent)
-                corner(f, "full")
-                local l = text(f, {Text = txt, Size = UDim2.fromScale(1, 1), TextXAlignment = XC, TextColor3 = col, W = 4, TextSize = 9, TextTruncate = NOTRUNC})
-                if themed then skin(f, "BackgroundColor3", "accent") skin(l, "TextColor3", "accentL") end
-                return x + w + 6
-            end
 
             ---------------- BARIS 1: profil + rank (tema kucing) ----------------
             local r1 = rowF(124)
@@ -3537,9 +3533,26 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             end
             lb(pc, "@" .. LP.Name, 78, 47, 150, 12, {W = 1, TextSize = 9, TextColor3 = T.faint})
             new("Frame", {Position = UDim2.fromOffset(14, 82), Size = UDim2.new(1, -28, 0, 1), BackgroundColor3 = T.outline, BackgroundTransparency = 0.5, BorderSizePixel = 0}, pc)
-            local bx = pill(pc, tostring(C.Role or "OWNER"):upper(), T.warn, 14, 92)
-            bx = pill(pc, tostring(C.Version or "V1.0"), T.accent, bx, 92, true)
-            pill(pc, tostring(C.Plan or "Lifetime"), Color3.fromRGB(110, 118, 255), bx, 92)
+            -- Join Discord: chip blurple yang bisa diklik -> link invite disalin ke clipboard
+            local discordUrl = tostring(C.Discord or DISCORD_URL or "")
+            do
+                local jb = new("TextButton", {Name = "JoinDiscord", Position = UDim2.fromOffset(14, 90), Size = UDim2.fromOffset(textW("Join Discord", 10) + 34, 20),
+                    BackgroundColor3 = Color3.fromRGB(88, 101, 242), BackgroundTransparency = 0.12, AutoButtonColor = false, Text = "", BorderSizePixel = 0}, pc)
+                corner(jb, "full")
+                local st = stroke(jb, Color3.fromRGB(88, 101, 242), 1, 0.2)
+                mkIcon(jb, "link", 12, WHITE, {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 9, 0.5, 0)})
+                text(jb, {Text = "Join Discord", Position = UDim2.fromOffset(25, 0), Size = UDim2.new(1, -31, 1, 0), W = 3, TextSize = 10, TextColor3 = WHITE, TextXAlignment = XL, TextTruncate = NOTRUNC})
+                jb.MouseEnter:Connect(function() play(jb, {BackgroundTransparency = 0}, 0.12) play(st, {Transparency = 0}, 0.12) end)
+                jb.MouseLeave:Connect(function() play(jb, {BackgroundTransparency = 0.12}, 0.12) play(st, {Transparency = 0.2}, 0.12) end)
+                jb.MouseButton1Click:Connect(function()
+                    if discordUrl == "" then
+                        notify("Discord", "Discord link is not set", T.warn, 2)
+                    else
+                        copy(discordUrl)
+                        notify("Discord", "Invite link copied to clipboard", T.ok, 2)
+                    end
+                end)
+            end
 
             -- kartu rank: lambang kepala kucing di tengah dial 32 garis (garis menyala = progres XP), badge level di bawah dial,
             -- nama rank + XP di kanan, tangga 7 jejak kaki (satu per rank)
@@ -5125,7 +5138,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
         ---------------- APPEARANCE ----------------
         local g4 = gen:Accordion({Title = "Utilities", Icon = "zap", Column = 2})
         local afkConn
-        g4:Toggle({Title = "Anti-AFK", Desc = "Stops the idle kick (20 minutes)", Flag = "AntiAfk", Default = false,
+        g4:Toggle({Title = "Anti-AFK", Desc = "Stops the idle kick (20 minutes)", Flag = "AntiAfk", Default = true,
             Callback = function(v)
                 if afkConn then afkConn:Disconnect() afkConn = nil end
                 if not v then return end
@@ -5154,7 +5167,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 end)
             end})
         local rejoinConn, rejoinTok = nil, 0
-        g4:Toggle({Title = "Auto rejoin", Desc = "Rejoin automatically after a disconnect or kick", Flag = "AutoRejoin", Default = false,
+        g4:Toggle({Title = "Auto rejoin", Desc = "Rejoin automatically after a disconnect or kick", Flag = "AutoRejoin", Default = true,
             Callback = function(v)
                 rejoinTok = rejoinTok + 1
                 local my = rejoinTok
