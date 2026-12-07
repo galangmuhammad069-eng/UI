@@ -250,8 +250,7 @@ local function text(parent, p)
     end
     return new("TextLabel", d, parent)
 end
-local ANIM_SPEED, DEFAULT_STYLE = 1, QUINT -- kecepatan (1 = normal) & gaya easing bawaan; diatur di Settings > Appearance > Motion
-local ANIM_STYLES = {Smooth = Enum.EasingStyle.Quint, Snappy = Enum.EasingStyle.Exponential, Soft = Enum.EasingStyle.Sine}
+local ANIM_SPEED, DEFAULT_STYLE = 1, QUINT -- kecepatan (1 = normal) & gaya easing bawaan (Smooth, dikunci)
 local function aT(t) return t / ANIM_SPEED end -- durasi setelah dipengaruhi kecepatan (untuk task.delay / task.wait yang mengikuti tween)
 local function play(o, p, t, style, dir)
     if NOANIM then for k, v in pairs(p) do o[k] = v end return end
@@ -1473,9 +1472,9 @@ function ROOXHUB:CreateWindow(C)
         task.delay(0.5, function() saveQ = false saveCfg() end)
     end
 
-    NOANIM = (C.NoAnim == true) or (F.UINoAnim == true)
-    ANIM_SPEED = math.clamp((tonumber(F.AnimSpeed) or 100) / 100, 0.5, 2)
-    DEFAULT_STYLE = ANIM_STYLES[F.AnimStyle] or QUINT
+    NOANIM = (C.NoAnim == true)
+    ANIM_SPEED = 1
+    DEFAULT_STYLE = QUINT -- Smooth permanen (tidak lagi bisa diubah user)
     if F.RooXSkin ~= true then F.RooXSkin, F.UITheme = true, "RooX" persist() end -- sekali saja: pindah ke tema RooX
     local curTheme = (type(F.UITheme) == "string" and THEMES[F.UITheme]) and F.UITheme or ORDER[1]
     applyTheme(curTheme, true)
@@ -5019,15 +5018,15 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
     Window.Overlay = Overlay
 
     ------------------------------------------------------------------
-    -- SETTINGS (halaman tersembunyi, dibuka lewat tombol "Settings" di kiri bawah) - 6 sub-tab:
-    -- General | Appearance | Performance | Notifications | Account
+    -- SETTINGS (halaman tersembunyi, dibuka lewat tombol "Settings" di kiri bawah) - 5 sub-tab:
+    -- General | Appearance | Performance | Notifications
     ------------------------------------------------------------------
     function Window._buildSettings() -- dibungkus fungsi supaya jatah 200 variabel lokal CreateWindow tidak habis
         local sp = createPage(nil, "Settings", nil, "Customize your ROOXHUB experience.", nil, true)
         sp.title = "Settings"
         local S = sp.K
         local booting = true -- callback komponen jalan sekali saat dibuat; preset (mis. Optimization mode) jangan menimpa nilai tersimpan
-        local Stream = {infos = {}} -- Streamer mode: kartu profil + baris Account disamarkan
+        local Stream = {infos = {}} -- Streamer mode: kartu profil disamarkan
         function Stream.apply()
             local LPS = Players.LocalPlayer
             local on = F.StreamerMode == true
@@ -5057,7 +5056,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
         local function resetAll()
             resetWindow()
             local defs = {
-                {"UITheme", "RooX"}, {"AnimSpeed", 100}, {"AnimStyle", "Smooth"}, {"UIPill", true}, {"UIPillScale", 100}, {"UIBlur", false}, {"UIBlurSize", 18}, {"UINoAnim", false},
+                {"UITheme", "RooX"}, {"UIPill", true}, {"UIPillScale", 100}, {"UIBlur", false}, {"UIBlurSize", 18},
                 {"StartMode", "Open menu"}, {"NotifToasts", true}, {"NotifPos", "Bottom right"}, {"NotifDurPct", 100}, {"NotifLoad", true},
                 {"FpsOverlay", false}, {"OvExpanded", true}, {"OvScale", 90}, {"OvRate", "Normal"}, {"OvLock", false},
                 {"FpsCap", "Default"}, {"Render3D", false},
@@ -5066,6 +5065,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 local r = Reg[d[1]]
                 if r then pcall(function() r:Set(d[2], true) end) end
             end
+            NOANIM = false
             if Reg.OptMode then pcall(function() Reg.OptMode:Set("Balanced", false) end) end
             Overlay.ResetPos()
             persist()
@@ -5316,14 +5316,6 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 if blurOn and isOpen and blurFx and blurFx.Parent then blurFx.Size = v end
             end})
 
-        local a4 = ap:Accordion({Title = "Motion", Icon = "activity", Column = 2})
-        a4:Toggle({Title = "Reduce animation", Desc = "Instant changes, lightest on weak devices", Flag = "UINoAnim", Default = NOANIM,
-            Callback = function(v) NOANIM = v and true or false end})
-        a4:Slider({Title = "Animation speed", Desc = "Faster or slower transitions", Flag = "AnimSpeed", Min = 50, Max = 200, Step = 10, Suffix = "%", Default = 100,
-            Callback = function(v) ANIM_SPEED = math.clamp((tonumber(v) or 100) / 100, 0.5, 2) end})
-        a4:Dropdown({Title = "Animation style", Desc = "Easing used by every transition", Flag = "AnimStyle", Options = {"Smooth", "Snappy", "Soft"}, Default = "Smooth",
-            Callback = function(v) DEFAULT_STYLE = ANIM_STYLES[v] or QUINT end})
-
         ---------------- PERFORMANCE ----------------
         local pf = S:SubTab({Title = "Performance", Icon = "zap"})
         local p1 = pf:Accordion({Title = "FPS Overlay", Icon = "gauge", Column = 1})
@@ -5349,7 +5341,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             Callback = function(v)
                 if booting then return end
                 local fast = (v == "Performance")
-                if Reg.UINoAnim then Reg.UINoAnim:Set(fast, true) end
+                NOANIM = fast
                 if fast and Reg.UIBlur then Reg.UIBlur:Set(false, true) end
                 if Reg.OvRate then Reg.OvRate:Set(fast and "Slow" or ((v == "Quality") and "Fast" or "Normal"), true) end
                 notify("Optimization", v .. " mode applied", T.accent, 2)
@@ -6000,41 +5992,6 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             updateBadge()
             rebuildNotifs()
         end})
-
-        ---------------- ACCOUNT ----------------
-        local ac = S:SubTab({Title = "Account", Icon = "user"})
-        local c1 = ac:Accordion({Title = "Profile", Icon = "user", Column = 1})
-        Stream.infos[1] = c1:Info({Title = "Username", Value = LPS.Name, Copy = true})
-        Stream.infos[2] = c1:Info({Title = "Display name", Value = LPS.DisplayName, Copy = true})
-        Stream.infos[3] = c1:Info({Title = "User ID", Value = tostring(LPS.UserId), Copy = true})
-        c1:Info({Title = "Account age", Value = tostring(LPS.AccountAge) .. " days"})
-        c1:Info({Title = "Membership", Value = (LPS.MembershipType == Enum.MembershipType.Premium) and "Premium" or "Standard"})
-        c1:Info({Title = "Role", Value = tostring(C.Role or "OWNER")})
-        c1:Info({Title = "Plan", Value = tostring(C.Plan or "Lifetime")})
-
-        local c2 = ac:Accordion({Title = "Session", Icon = "activity", Column = 2})
-        c2:Info({Title = "Place ID", Value = tostring(game.PlaceId), Copy = true})
-        c2:Info({Title = "Server ID", Value = (#game.JobId > 0) and (game.JobId:sub(1, 8) .. "...") or "Studio",
-            Callback = function()
-                if #game.JobId > 0 then
-                    copy(game.JobId)
-                    notify("Copied", "Server ID copied", T.accent, 1.4)
-                end
-            end})
-        local plInfo = c2:Info({Title = "Players", Value = #Players:GetPlayers() .. " / " .. Players.MaxPlayers})
-        c2:Buttons({
-            {Title = "Rejoin server", Callback = function()
-                local TS = game:GetService("TeleportService")
-                notify("Rejoin", "Teleporting...", T.accent, 2)
-                pcall(function()
-                    if #game.JobId > 0 then TS:TeleportToPlaceInstance(game.PlaceId, game.JobId, LPS) else TS:Teleport(game.PlaceId, LPS) end
-                end)
-            end},
-            {Title = "Refresh", Callback = function()
-                plInfo:Set(#Players:GetPlayers() .. " / " .. Players.MaxPlayers)
-            end},
-        })
-
 
         booting = false
         Stream.apply()
