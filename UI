@@ -174,7 +174,7 @@ for _, s in ipairs({
 
 -- elemen berwarna aksen didaftarkan di sini; ganti tema = tulis ulang semuanya
 local skins, themeFns = {}, {}
-local NOANIM = false
+local NOANIM = true -- UI polos secara bawaan (tanpa animasi); lihat juga baris di CreateWindow
 local function skin(o, prop, key)
     skins[#skins + 1] = {o, prop, key}
     o[prop] = T[key]
@@ -1472,9 +1472,9 @@ function ROOXHUB:CreateWindow(C)
         task.delay(0.5, function() saveQ = false saveCfg() end)
     end
 
-    NOANIM = (C.NoAnim == true)
+    NOANIM = true -- UI polos: semua transisi instan (tanpa animasi minimize/buka/tutup dll)
     ANIM_SPEED = 1
-    DEFAULT_STYLE = QUINT -- Smooth permanen (tidak lagi bisa diubah user)
+    DEFAULT_STYLE = QUINT
     if F.RooXSkin ~= true then F.RooXSkin, F.UITheme = true, "RooX" persist() end -- sekali saja: pindah ke tema RooX
     local curTheme = (type(F.UITheme) == "string" and THEMES[F.UITheme]) and F.UITheme or ORDER[1]
     applyTheme(curTheme, true)
@@ -5065,7 +5065,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 local r = Reg[d[1]]
                 if r then pcall(function() r:Set(d[2], true) end) end
             end
-            NOANIM = false
+            NOANIM = true
             if Reg.OptMode then pcall(function() Reg.OptMode:Set("Balanced", false) end) end
             Overlay.ResetPos()
             persist()
@@ -5341,7 +5341,6 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             Callback = function(v)
                 if booting then return end
                 local fast = (v == "Performance")
-                NOANIM = fast
                 if fast and Reg.UIBlur then Reg.UIBlur:Set(false, true) end
                 if Reg.OvRate then Reg.OvRate:Set(fast and "Slow" or ((v == "Quality") and "Fast" or "Normal"), true) end
                 notify("Optimization", v .. " mode applied", T.accent, 2)
