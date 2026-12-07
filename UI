@@ -5149,6 +5149,10 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 notify("Config", tostring(res), T.bad, 2.5)
             end
         end})
+        gi:Button({Title = "Copy config", Desc = "Copy this game's config (JSON) to the clipboard", Callback = function()
+            copy(Http:JSONEncode(Data))
+            notify("Config", "Copied to clipboard", T.accent, 2)
+        end})
 
         local g3 = gen:Accordion({Title = "Maintenance", Icon = "folder", Column = 1})
         g3:Button({Title = "Clear image cache", Desc = "Remove downloaded logo and banner files", Callback = function()
@@ -5288,10 +5292,6 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             end})
         g4:Toggle({Title = "Streamer mode", Desc = "Hide your name, ID and avatar in this UI", Flag = "StreamerMode", Default = false,
             Callback = function() Stream.apply() end})
-        g4:Button({Title = "Copy config", Desc = "Copy this game's config (JSON) to the clipboard", Callback = function()
-            copy(Http:JSONEncode(Data))
-            notify("Config", "Copied to clipboard", T.accent, 2)
-        end})
 
         local g5 = gen:Accordion({Title = "Actions", Icon = "send", Column = 1})
         local exeName = "Unknown"
