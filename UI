@@ -113,16 +113,6 @@ local function loadPill() -- -> body, tint, highlight ("" kalau gagal)
     return a, b, c
 end
 
--- OVERLAY (FPS Overlay): bingkai bar + panel dalam 4 PNG putih+alpha (base64 di PALING BAWAH file): OV.BB / OV.BT = bar (body / tint aksen), OV.PB / OV.PT = panel (body / tint aksen).
--- Tint diwarnai aksen tema lewat ImageColor3, body diberi gradien. Isi (angka, grafik, bar) digambar LIVE oleh kode.
-local OV = {BB = "", BT = "", PB = "", PT = ""}
-local function loadOverlay() -- -> bar body, bar tint, panel body, panel tint ("" kalau gagal / executor tanpa file API)
-    if OV.BB == "" or OV.BT == "" or OV.PB == "" or OV.PT == "" or not (isfile and getcustomasset and writefile) then return "", "", "", "" end
-    local a, b, c, d = loadB64(OV.BB, "ovbarbody"), loadB64(OV.BT, "ovbartint"), loadB64(OV.PB, "ovpanbody"), loadB64(OV.PT, "ovpantint")
-    if a == "" or b == "" or c == "" or d == "" then return "", "", "", "" end
-    return a, b, c, d
-end
-
 ----------------------------------------------------------------------
 -- THEME: palet gelap gaya baru (latar hampir hitam, kartu & kotak abu sangat tipis, garis 1px). Aksen default RooX (putih), bisa diganti lewat UI Settings (45 preset)
 ----------------------------------------------------------------------
@@ -1471,6 +1461,12 @@ function ROOXHUB:CreateWindow(C)
         saveQ = true
         task.delay(0.5, function() saveQ = false saveCfg() end)
     end
+    do -- FPS Overlay sudah dihapus: buang sisa key lamanya dari config tersimpan
+        local dead = {"FpsOverlay", "OvExpanded", "OvScale", "OvRate", "OvLock", "OvKey", "OvX", "OvY"}
+        local changed = false
+        for _, k in ipairs(dead) do if F[k] ~= nil then F[k] = nil changed = true end end
+        if changed then persist() end
+    end
 
     NOANIM = true -- UI polos: semua transisi instan (tanpa animasi minimize/buka/tutup dll)
     ANIM_SPEED = 1
@@ -1844,7 +1840,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
     corner(sBox, "full")
     local sStroke = stroke(sBox, T.outline, 1, 0.85)
     mkIcon(sBox, "search", 11, T.mid, {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 9, 0.5, 0)})
-    local sInput = new("TextBox", {Size = UDim2.new(1, -34, 1, 0), Position = UDim2.fromOffset(28, 0), BackgroundTransparency = 1, BorderSizePixel = 0, Text = "", PlaceholderText = "Search tabs/groups...",
+    local sInput = new("TextBox", {Size = UDim2.new(1, -34, 1, 0), Position = UDim2.fromOffset(28, 0), BackgroundTransparency = 1, BorderSizePixel = 0, Text = "", PlaceholderText = "Search features...",
         PlaceholderColor3 = T.faint, TextColor3 = T.text, FontFace = FONT[2], TextSize = 10, TextXAlignment = XL, ClearTextOnFocus = false, TextTruncate = Enum.TextTruncate.AtEnd}, sBox)
     sInput.Focused:Connect(function() play(sStroke, {Color = T.accent, Transparency = 0.3}, 0.2) end)
     sInput.FocusLost:Connect(function() play(sStroke, {Color = T.outline, Transparency = 0.85}, 0.2) end)
@@ -2217,6 +2213,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
     local GH, IH, IGAP, HGAP = 24, 30, 3, 2 -- tinggi header grup, tinggi item, jarak antar item, jarak header -> item
     local TOP0, TOP1 = 50, 82 -- awal konten tanpa / dengan baris chip
     local groups, glist, pages = {}, {}, {}
+    local featIndex = {} -- daftar fitur (komponen) untuk pencarian: {title, desc, kind, page, sub, scroll, acc, accParent, root}
     local cur, lastPage, searching = nil, nil, false
     local SETTINGS = "\0settings"
     local favs = type(F.UIFavs) == "table" and F.UIFavs or {}
@@ -2400,6 +2397,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
         p.dScroll, p.dL, p.dR = newScroll(p.frame, columns)
         p.K = buildComponents(p.dScroll, p.dL, ctxWin, {p.dL, p.dR})
         p.K.Page = p
+        p.K._page, p.K._scroll = p, p.dScroll -- konteks untuk indeks fitur
 
         function p.setSub(i, instant)
             local s = p.subs[i]
@@ -2438,6 +2436,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             local cL, cR
             s.scroll, cL, cR = newScroll(p.frame, c.Columns or columns)
             s.K = buildComponents(s.scroll, cL, ctxWin, {cL, cR})
+            s.K._page, s.K._sub, s.K._scroll = p, i, s.scroll -- konteks untuk indeks fitur
             if i == 1 then p.setSub(1, true) end
             return s.K
         end
@@ -2553,22 +2552,91 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
         end
     end)
 
-    -- pencarian tab / grup di sidebar
-    sInput:GetPropertyChangedSignal("Text"):Connect(function()
-        local q = sInput.Text:lower()
-        searching = q ~= ""
-        for _, g in ipairs(glist) do
-            local gm = (q == "") or (g.name:lower():find(q, 1, true) ~= nil)
-            local any = false
-            for _, p in ipairs(g.pages) do
-                local vis = gm or (p.name:lower():find(q, 1, true) ~= nil)
-                p.item.Visible = vis
-                if vis then any = true end
-            end
-            g.vis = any or gm
-            relayoutGroup(g, true)
+    -- PENCARIAN: cari tab/grup DAN fitur (komponen). Hasil fitur tampil di panel; klik = lompat ke fiturnya.
+    local function buildSearchFeature() -- dibungkus fungsi supaya jatah 200 variabel lokal CreateWindow tidak habis
+        local RES_W, ROW_H = 300, 40
+        local sRes = new("Frame", {Name = "SearchResults", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 40), Size = UDim2.fromOffset(RES_W, 240), BackgroundColor3 = T.el, BorderSizePixel = 0, Visible = false, ZIndex = 70}, main)
+        corner(sRes, 9)
+        stroke(sRes, T.outline, 1, 0.05)
+        local resHead = text(sRes, {Text = "FEATURES", Position = UDim2.fromOffset(12, 8), Size = UDim2.new(1, -24, 0, 12), W = 3, TextSize = 9, TextColor3 = T.faint, TextTruncate = NOTRUNC})
+        local resList = new("ScrollingFrame", {Position = UDim2.fromOffset(6, 24), Size = UDim2.new(1, -12, 1, -30), BackgroundTransparency = 1, BorderSizePixel = 0,
+            ScrollBarThickness = 2, ScrollBarImageTransparency = 0.35, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y}, sRes)
+        skin(resList, "ScrollBarImageColor3", "accent")
+        new("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, resList)
+        local resEmpty = text(sRes, {Text = "No matching features", Position = UDim2.fromOffset(0, 110), Size = UDim2.new(1, 0, 0, 16), TextXAlignment = XC, W = 1, TextSize = 10, TextColor3 = T.faint, Visible = false})
+
+        local function featHay(e) return (e.title .. " " .. (e.desc or "") .. " " .. tostring(e.flag or "")):lower() end
+        local function locOf(e)
+            local loc = e.page and (e.page.name or "") or ""
+            if e.sub and e.page and e.page.subs[e.sub] then loc = loc .. " › " .. tostring(e.page.subs[e.sub].name) end
+            return string.upper(tostring(e.kind or "feature")) .. "  ·  " .. loc
         end
-    end)
+        local function jumpToFeature(e)
+            if e.page then pcall(go, e.page.key) end
+            if e.sub and e.page and e.page.subs[e.sub] then pcall(function() e.page.setSub(e.sub) end) end
+            local a = e.acc
+            while a do pcall(function() a:Expand() end) a = a._accParent end
+            sInput.Text = ""
+            task.spawn(function()
+                RunService.Heartbeat:Wait()
+                RunService.Heartbeat:Wait()
+                local sc, root = e.scroll, e.root
+                if sc and root and root.Parent then
+                    local y = root.AbsolutePosition.Y - sc.AbsolutePosition.Y + sc.CanvasPosition.Y - 70
+                    sc.CanvasPosition = Vector2.new(sc.CanvasPosition.X, math.max(0, y))
+                    local hl = new("Frame", {Size = UDim2.fromScale(1, 1), BackgroundColor3 = T.accent, BackgroundTransparency = 0.75, BorderSizePixel = 0, ZIndex = 3}, root)
+                    corner(hl, 8)
+                    task.delay(0.7, function() if hl.Parent then hl:Destroy() end end)
+                end
+            end)
+        end
+        local function rebuildResults(q)
+            for _, c in ipairs(resList:GetChildren()) do if c:IsA("TextButton") then c:Destroy() end end
+            if q == "" then sRes.Visible = false return end
+            local n, shown = 0, 0
+            for _, e in ipairs(featIndex) do
+                if featHay(e):find(q, 1, true) then
+                    n = n + 1
+                    if shown < 40 then
+                        shown = shown + 1
+                        local b = new("TextButton", {Size = UDim2.new(1, 0, 0, ROW_H - 6), BackgroundColor3 = T.field, BackgroundTransparency = 1, Text = "", AutoButtonColor = false, BorderSizePixel = 0, LayoutOrder = shown}, resList)
+                        corner(b, 7)
+                        text(b, {Text = e.title, Position = UDim2.fromOffset(10, 3), Size = UDim2.new(1, -20, 0, 15), W = 3, TextSize = 11, TextColor3 = T.text})
+                        text(b, {Text = locOf(e), Position = UDim2.fromOffset(10, 19), Size = UDim2.new(1, -20, 0, 12), W = 1, TextSize = 8, TextColor3 = T.faint})
+                        b.MouseEnter:Connect(function() play(b, {BackgroundColor3 = T.hover, BackgroundTransparency = 0.25}, 0.12) end)
+                        b.MouseLeave:Connect(function() play(b, {BackgroundColor3 = T.field, BackgroundTransparency = 1}, 0.12) end)
+                        b.MouseButton1Click:Connect(function() jumpToFeature(e) end)
+                    end
+                end
+            end
+            resHead.Text = (n > 0) and ("FEATURES · " .. n) or "FEATURES"
+            resEmpty.Visible = (n == 0)
+            resList.Visible = (n > 0)
+            sRes.Visible = true
+        end
+
+        sInput:GetPropertyChangedSignal("Text"):Connect(function()
+            local q = sInput.Text:lower()
+            searching = q ~= ""
+            local matched = {}
+            if q ~= "" then
+                for _, e in ipairs(featIndex) do if e.page and featHay(e):find(q, 1, true) then matched[e.page.key] = true end end
+            end
+            for _, g in ipairs(glist) do
+                local gm = (q == "") or (g.name:lower():find(q, 1, true) ~= nil)
+                local any = false
+                for _, p in ipairs(g.pages) do
+                    local vis = gm or (p.name:lower():find(q, 1, true) ~= nil) or (matched[p.key] == true)
+                    p.item.Visible = vis
+                    if vis then any = true end
+                end
+                g.vis = any or gm
+                relayoutGroup(g, true)
+            end
+            rebuildResults(q)
+        end)
+    end
+    buildSearchFeature()
 
     -- bintang = tandai halaman favorit (bintang kecil muncul di sidebar, tersimpan di config)
     starB.MouseButton1Click:Connect(function()
@@ -2646,6 +2714,15 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             return (cols[2] and colN % 2 == 0) and cols[2] or cols[1]
         end
         local BODY = Color3.fromRGB(205, 205, 210)
+
+        -- daftarkan fitur ke indeks pencarian (dipakai kotak "Search features")
+        local function reg(o, kind, root)
+            if type(o) ~= "table" then return end
+            local title = o.Title or o.Name
+            if not title then return end
+            featIndex[#featIndex + 1] = {title = tostring(title), desc = o.Desc and tostring(o.Desc) or nil, flag = o.Flag, kind = kind,
+                page = K._page, sub = K._sub, scroll = K._scroll, acc = K._acc, accParent = K._accParent, root = root}
+        end
 
         local function row(h)
             return new("Frame", {Size = UDim2.new(1, 0, 0, h), BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = nextOrder()}, K._cur or container)
@@ -2772,6 +2849,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 task.delay(0.1, rest)
                 safe(o.Callback)
             end)
+            reg(o, "Button", b)
             return {
                 SetTitle = function(_, s) tl.Text = tostring(s) end,
                 SetDesc = function(_, s) if dl then dl.Text = tostring(s) end end,
@@ -2834,6 +2912,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             function obj:SetDesc(s) if dlab then dlab.Text = tostring(s) end end
             F[flag], Reg[flag] = v, obj
             if o.Callback then task.spawn(safe, o.Callback, v) end
+            reg(o, "Toggle", f)
             return obj
         end
 
@@ -2955,6 +3034,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             function obj:Get() return val end
             if flag then F[flag], Reg[flag] = val, obj end
             if o.Callback then task.spawn(safe, o.Callback, val) end
+            reg(o, "Slider", f)
             return obj
         end
 
@@ -3028,6 +3108,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 local v = out(val)
                 if v ~= nil then task.spawn(safe, o.Callback, v) end
             end
+            if not o.NoSave then reg(o, "Textbox", f) end
             return obj
         end
         K.TextBox, K.Input = K.Textbox, K.Textbox
@@ -3117,6 +3198,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             function api:Refresh(n) opts = n or {} refresh() end
             Reg[flag] = api
             if o.Callback and (multi or single ~= nil) then task.spawn(safe, o.Callback, getVal()) end
+            reg(o, "Dropdown", f)
             return api
         end
         function K:MultiDropdown(o) o = o or {} o.Multi = true return K.Dropdown(self, o) end
@@ -3197,6 +3279,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             end
             function obj:Get() return key end
             Reg[flag] = obj
+            reg(o, "Keybind", f)
             return obj
         end
         K.Bind = K.Keybind
@@ -3308,6 +3391,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             function obj:Get() return col end
             Reg[flag] = obj
             if o.Callback then task.spawn(safe, o.Callback, col) end
+            reg(o, "ColorPicker", f)
             return obj
         end
         K.Color = K.ColorPicker
@@ -3344,6 +3428,8 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
 
             local sub = buildComponents(scroll, cont, ctx, nil)
             sub._content = cont
+            sub._page, sub._sub, sub._scroll = K._page, K._sub, K._scroll -- konteks untuk indeks fitur
+            sub._acc, sub._accParent = sub, K._acc -- rantai kartu berlapis (untuk lompat ke fitur)
 
             local function contentH()
                 local ah = lay.AbsoluteContentSize.Y
@@ -4001,6 +4087,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             --   { "rules": { ".read": true, ".write": true } }  lalu Publish. Copy URL database ke CHAT_URL / C.ChatUrl. Selesai.
             do
                 local NAME = LP.DisplayName -- hanya display name. Mau username? ganti jadi LP.Name
+                local GAME = game.Name -- nama game, dikirim bersama tiap pesan
                 local base = (tostring(C.ChatUrl or CHAT_URL or ""):gsub("/+$", ""))
                 local httpReq = (syn and syn.request) or (http and http.request) or http_request or request or (fluxus and fluxus.request)
                 local cv = root
@@ -4021,12 +4108,19 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 local area = new("Frame", {Size = UDim2.new(1, 0, 0, 300), BackgroundColor3 = T.field, BackgroundTransparency = 0.45, BorderSizePixel = 0, ClipsDescendants = true, LayoutOrder = 3}, cv)
                 corner(area, 12)
                 stroke(area, T.outline, 1, 0.9)
-                local function fit() -- tinggi area pesan mengikuti tinggi halaman
-                    local h = p.frame.AbsoluteSize.Y
-                    if h > 0 then area.Size = UDim2.new(1, 0, 0, math.clamp(h - 185, 180, 560)) end
+                local tray
+                local function fit() -- tinggi area pesan mengisi sisa halaman (satuan UI, bukan piksel mentah -> rapi di mobile)
+                    local sc = math.max(rootScale.Scale, 0.01)
+                    local vh = (p.dScroll.AbsoluteSize.Y > 4 and p.dScroll.AbsoluteSize.Y or p.frame.AbsoluteSize.Y) / sc
+                    if vh <= 0 then return end
+                    local trayOn = tray ~= nil and tray.Visible
+                    local others = 46 + 36 + (trayOn and 28 or 0) -- head + input + tray
+                    local gaps = (trayOn and 3 or 2) * 10 -- jarak antar item di kolom
+                    area.Size = UDim2.new(1, 0, 0, math.max(160, vh - 8 - 14 - others - gaps))
                 end
                 fit()
                 p.frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+                p.dScroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
                 local scr = new("ScrollingFrame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 4, CanvasSize = UDim2.new(),
                     AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, VerticalScrollBarInset = Enum.ScrollBarInset.Always}, area)
                 skin(scr, "ScrollBarImageColor3", "accent")
@@ -4039,7 +4133,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 themeFns[#themeFns + 1] = function() pawE.tint(T.outline:Lerp(T.faint, 0.35), 0) end
 
                 -- input
-                local tray = new("Frame", {Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, LayoutOrder = 4}, cv)
+                tray = new("Frame", {Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, LayoutOrder = 4}, cv)
                 new("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, VerticalAlignment = Enum.VerticalAlignment.Center}, tray)
                 local ibar = new("Frame", {Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = T.field, BorderSizePixel = 0, LayoutOrder = 5}, cv)
                 corner(ibar, 8)
@@ -4056,7 +4150,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                     corner(b, 7)
                     b.MouseButton1Click:Connect(function() box.Text = box.Text .. e end)
                 end
-                emo.MouseButton1Click:Connect(function() tray.Visible = not tray.Visible end)
+                emo.MouseButton1Click:Connect(function() tray.Visible = not tray.Visible fit() end)
 
                 -- http ke Firebase (REST): hasilnya true, data  / nil kalau gagal
                 local function fb(method, path, body)
@@ -4097,8 +4191,11 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                     new("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, body)
                     if not cont then
                         local top = new("Frame", {Size = UDim2.new(1, 0, 0, 14), BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = 0}, body)
-                        text(top, {Text = m.n, Size = UDim2.new(1, -44, 1, 0), W = 3, TextSize = 11, TextColor3 = me and T.accentL or T.text})
-                        text(top, {Text = clock(m.t), Size = UDim2.fromScale(1, 1), TextXAlignment = XR, W = 1, TextSize = 9, TextColor3 = T.faint, TextTruncate = NOTRUNC})
+                        local meta = new("Frame", {Size = UDim2.new(1, -44, 1, 0), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true, LayoutOrder = 0}, top)
+                        new("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, VerticalAlignment = Enum.VerticalAlignment.Center}, meta)
+                        text(meta, {Text = m.n, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 14), W = 3, TextSize = 11, TextColor3 = me and T.accentL or T.text, TextTruncate = NOTRUNC, LayoutOrder = 1})
+                        if m.g and m.g ~= "" then text(meta, {Text = m.g, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 14), W = 1, TextSize = 9, TextColor3 = T.faint, TextTruncate = NOTRUNC, LayoutOrder = 2}) end
+                        text(top, {Text = clock(m.t), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(64, 14), TextXAlignment = XR, W = 1, TextSize = 9, TextColor3 = T.faint, TextTruncate = NOTRUNC})
                     end
                     for i, part in ipairs(chunks(m.m, 4000)) do
                         text(body, {Text = part, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top,
@@ -4133,7 +4230,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                         addRow(m, msgs[#msgs])
                         msgs[#msgs + 1] = m
                     end
-                    if #msgs > 300 then msgs = table.move(msgs, #msgs - 149, #msgs, 1, {}) rebuild() end
+                    if #msgs > 40 then msgs = table.move(msgs, #msgs - 39, #msgs, 1, {}) rebuild() end
                     refreshNote()
                     if near then task.spawn(toBottom) end
                 end
@@ -4146,7 +4243,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 local function poll()
                     if busy or base == "" or not httpReq then return end
                     busy = true
-                    local path = lastKey and ('chat.json?orderBy=%22%24key%22&startAt=%22' .. Http:UrlEncode(lastKey) .. '%22') or 'chat.json?orderBy=%22%24key%22&limitToLast=50'
+                    local path = lastKey and ('chat.json?orderBy=%22%24key%22&startAt=%22' .. Http:UrlEncode(lastKey) .. '%22') or 'chat.json?orderBy=%22%24key%22&limitToLast=40'
                     local ok, data = fb("GET", path)
                     busy = false
                     setStatus(ok)
@@ -4155,7 +4252,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                     if type(data) == "table" then
                         for k, v in pairs(data) do
                             if not seen[k] and type(v) == "table" and v.m ~= nil then
-                                list[#list + 1] = {k = k, u = tonumber(v.u) or 0, n = tostring(v.n or "?"), m = tostring(v.m), t = tonumber(v.t) or 0}
+                                list[#list + 1] = {k = k, u = tonumber(v.u) or 0, n = tostring(v.n or "?"), m = tostring(v.m), t = tonumber(v.t) or 0, g = tostring(v.g or "")}
                             end
                             seen[k] = true
                             if not lastKey or k > lastKey then lastKey = k end
@@ -4181,7 +4278,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                     if not msg:find("%S") or base == "" or not httpReq then return end
                     box.Text = ""
                     task.spawn(function()
-                        local ok = fb("POST", "chat.json", {u = LP.UserId, n = NAME, m = msg, t = {[".sv"] = "timestamp"}})
+                        local ok = fb("POST", "chat.json", {u = LP.UserId, n = NAME, m = msg, t = {[".sv"] = "timestamp"}, g = GAME})
                         if ok then poll() else
                             setStatus(false)
                             if box.Text == "" then box.Text = msg end
@@ -4192,7 +4289,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 box.FocusLost:Connect(function(enter) if enter then send() task.defer(function() box:CaptureFocus() end) end end)
 
                 p.frame:GetPropertyChangedSignal("Visible"):Connect(function() -- tab Chatting dibuka: segarkan online + pesan, lompat ke bawah
-                    if p.frame.Visible then task.spawn(function() task.spawn(countOn) poll() toBottom() end) end
+                    if p.frame.Visible then fit() task.defer(fit) task.spawn(function() task.spawn(countOn) poll() toBottom() end) end
                 end)
                 themeFns[#themeFns + 1] = rebuild
                 refreshNote()
@@ -4622,428 +4719,8 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
         return K
     end
 
-
     ------------------------------------------------------------------
-    -- FPS OVERLAY (pill stats): bar FPS | PING | MEMORY + panel (FPS, 1% Low | PING, Packet Loss | MEMORY, GPU Usage).
-    -- Bingkai = 4 lapis PNG base64 (OV.BB/BT bar, OV.PB/PT panel; paling bawah file): body gelap + tint aksen (ikut tema). Isi (teks, sparkline, bar) digambar LIVE.
-    -- Opsi: CreateWindow({CodeOverlay = true}) = bingkai buatan kode (tanpa gambar). Otomatis begitu juga kalau executor tidak punya writefile/getcustomasset.
-    -- Catatan data: FPS/1% Low dihitung dari frame time | Ping = Data Ping | Memory = GetTotalMemoryUsageMb | GPU = RenderGPUFrameTime / frame time (perkiraan)
-    --               Packet Loss = PERKIRAAN dari lonjakan ping (Roblox tidak punya API packet loss asli).
-    ------------------------------------------------------------------
-    local Overlay = {}
-    function Overlay.init() -- dibungkus fungsi supaya jatah 200 variabel lokal CreateWindow tidak habis
-        local OW, OH = 444, 48        -- ukuran bar (px, sebelum UIScale)
-        local PWD, PHD, PXO = 320, 84, 72 -- ukuran + geser-x panel di bawah bar
-        local STAT = game:GetService("Stats")
-        local LPL = Players.LocalPlayer
-        local oBB, oBT, oPB, oPT = "", "", "", ""
-        if C.UseOverlayImg == true then oBB, oBT, oPB, oPT = loadOverlay() end -- opt-in: bingkai overlay gambar base64 (nonaktif by default)
-        local IMG = (oBB ~= "")
-
-        local holder = new("Frame", {Name = "FPSOverlay", AnchorPoint = Vector2.new(0, 0), Size = UDim2.fromOffset(OW, OH), BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, ZIndex = 80}, root)
-        local ovScale = new("UIScale", {Scale = 0.9}, holder)
-        local bar = new("Frame", {Name = "Bar", Size = UDim2.fromOffset(OW, OH), BackgroundTransparency = 1, BorderSizePixel = 0, Active = true, ZIndex = 5}, holder)
-        local panel = new("Frame", {Name = "Panel", Position = UDim2.fromOffset(PXO, OH - 2), Size = UDim2.fromOffset(PWD, PHD), BackgroundTransparency = 1, BorderSizePixel = 0, Active = true, ZIndex = 4, Visible = false}, holder)
-
-        ---------------- bingkai ----------------
-        local function lay(parent, name, img, fx, fy, z)
-            return new("ImageLabel", {Name = name, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(fx, fy),
-                BackgroundTransparency = 1, BorderSizePixel = 0, Image = img, ScaleType = Enum.ScaleType.Stretch, ZIndex = z}, parent)
-        end
-        local bBody, bTint, pBody, pTint
-        if IMG then
-            -- gambar sedikit lebih besar dari frame supaya halo merahnya keluar dari bingkai (rasio dari ukuran PNG: bar 1228x247 / frame 1100x119, panel 889x305 / frame 793x209)
-            bBody, bTint = lay(bar, "BarBody", oBB, 1228 / 1100, 247 / 119, 1), lay(bar, "BarTint", oBT, 1228 / 1100, 247 / 119, 2)
-            pBody, pTint = lay(panel, "PanelBody", oPB, 889 / 793, 305 / 209, 1), lay(panel, "PanelTint", oPT, 889 / 793, 305 / 209, 2)
-        else
-            bBody = new("Frame", {Name = "BarBody", Size = UDim2.fromScale(1, 1), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 1}, bar)
-            corner(bBody, "full")
-            bTint = stroke(bBody, T.accent, 1.5, 0.1)
-            pBody = new("Frame", {Name = "PanelBody", Size = UDim2.fromScale(1, 1), BackgroundColor3 = T.side, BorderSizePixel = 0, ZIndex = 1}, panel)
-            corner(pBody, 16)
-            pTint = stroke(pBody, T.accent, 1.2, 0.55)
-        end
-        local bodyG = new("UIGradient", {}, bBody)
-        local function paintFrames()
-            local tc = bannerTint(T.accent)
-            bodyG.Color = ColorSequence.new(T.side:Lerp(T.accent2, 0.34), T.side:Lerp(T.accent2, 0.05))
-            if IMG then
-                bBody.ImageTransparency, pBody.ImageTransparency = 0.03, 0.06
-                pBody.ImageColor3 = T.side:Lerp(T.accent2, 0.07)
-                bTint.ImageColor3, pTint.ImageColor3 = tc, tc
-            else
-                pBody.BackgroundColor3 = T.side:Lerp(T.accent2, 0.07)
-                bTint.Color, pTint.Color = T.accent, T.accent
-            end
-        end
-
-        ---------------- bahan gambar kecil ----------------
-        local UNITC = "#B4B4BC"
-        local function val(v, unit, size) -- angka + satuan kecil berwarna abu
-            if not unit then return v end
-            return v .. '<font size="' .. size .. '" color="' .. UNITC .. '"> ' .. unit .. "</font>"
-        end
-        local function lbl(parent, txt, x, y, w, h, size, weight, col, z)
-            return text(parent, {Text = txt, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), W = weight, TextSize = size, TextColor3 = col or T.mid,
-                TextTruncate = NOTRUNC, RichText = true, TextYAlignment = YC, ZIndex = z or 4})
-        end
-        local function vline(parent, x, y, h, z)
-            return new("Frame", {Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(1, h), BackgroundColor3 = WHITE, BackgroundTransparency = 0.82, BorderSizePixel = 0, ZIndex = z or 3}, parent)
-        end
-        local function hline(parent, x, y, w, z)
-            return new("Frame", {Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, 1), BackgroundColor3 = WHITE, BackgroundTransparency = 0.88, BorderSizePixel = 0, ZIndex = z or 3}, parent)
-        end
-        local function sigBars(parent, x, yb, bw, gap, hs, z) -- bar sinyal (naik ke kanan), yb = garis dasar
-            local bars = {}
-            for i, hh in ipairs(hs) do
-                bars[i] = new("Frame", {AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromOffset(x + (i - 1) * (bw + gap), yb), Size = UDim2.fromOffset(bw, hh), BackgroundColor3 = PILL_OFF, BorderSizePixel = 0, ZIndex = z}, parent)
-                corner(bars[i], 1)
-            end
-            return bars
-        end
-        local function meter(parent, x, y, w, z) -- bar progres membulat, isi gradien aksen
-            local tr = new("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, 4), BackgroundColor3 = Color3.fromRGB(36, 31, 37), BorderSizePixel = 0, ZIndex = z}, parent)
-            corner(tr, "full")
-            local fl = new("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = z + 1}, tr)
-            corner(fl, "full")
-            local g = new("UIGradient", {}, fl)
-            local function paint() g.Color = ColorSequence.new(T.accent2:Lerp(T.accent, 0.45), T.accent) end
-            paint()
-            themeFns[#themeFns + 1] = paint
-            return function(frac) fl.Size = UDim2.fromScale(math.clamp(frac, 0, 1), 1) end
-        end
-        local function chipIcon(parent, cx, cy, S, z) -- ikon chip (memory): badan + kotak dalam + kaki
-            local box = new("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(cx, cy), Size = UDim2.fromOffset(S, S), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = z}, parent)
-            local pad = S * 0.2
-            local inner = S - 2 * pad
-            local body = new("Frame", {Position = UDim2.fromOffset(pad, pad), Size = UDim2.fromOffset(inner, inner), BorderSizePixel = 0, ZIndex = z}, box)
-            skin(body, "BackgroundColor3", "accent")
-            corner(body, 2)
-            local core = new("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.46, 0.46), BackgroundColor3 = WHITE, BackgroundTransparency = 0.8, BorderSizePixel = 0, ZIndex = z}, body)
-            corner(core, 1)
-            for i = 1, 3 do
-                local c = pad + (i - 0.5) / 3 * inner
-                for side = 1, 4 do
-                    local horiz = (side <= 2)
-                    local pw, ph = horiz and 1.5 or pad, horiz and pad or 1.5
-                    local px = horiz and (c - 0.75) or ((side == 3) and 0 or (S - pad))
-                    local py = horiz and ((side == 1) and 0 or (S - pad)) or (c - 0.75)
-                    local pin = new("Frame", {Position = UDim2.fromOffset(px, py), Size = UDim2.fromOffset(pw, ph), BorderSizePixel = 0, ZIndex = z}, box)
-                    skin(pin, "BackgroundColor3", "accent")
-                end
-            end
-        end
-        local function spark(parent, x, y, w, h, n, fill, z) -- garis grafik + isi gradien memudar ke bawah
-            local f = new("Frame", {Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = z}, parent)
-            local step = w / (n - 1)
-            local cols, segs = {}, {}
-            if fill then
-                local fade = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.62), NumberSequenceKeypoint.new(1, 1)})
-                for i = 1, n do
-                    local c = new("Frame", {AnchorPoint = Vector2.new(0.5, 0), Size = UDim2.fromOffset(step + 0.6, 0), BorderSizePixel = 0, ZIndex = z}, f)
-                    skin(c, "BackgroundColor3", "accent")
-                    new("UIGradient", {Rotation = 90, Transparency = fade}, c)
-                    cols[i] = c
-                end
-            end
-            for i = 1, n - 1 do
-                segs[i] = new("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), BorderSizePixel = 0, ZIndex = z + 1}, f)
-                skin(segs[i], "BackgroundColor3", "accent")
-            end
-            local obj = {}
-            function obj.draw(vals, lo, hi)
-                local span, py = hi - lo, {}
-                for i = 1, n do
-                    local a = (span <= 1e-6) and 0.5 or (1 - (vals[i] - lo) / span)
-                    py[i] = 1 + math.clamp(a, 0, 1) * (h - 2)
-                end
-                for i = 1, n - 1 do
-                    local x1, x2 = (i - 1) * step, i * step
-                    local dx, dy = x2 - x1, py[i + 1] - py[i]
-                    local s = segs[i]
-                    s.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + 0.8, 1.5)
-                    s.Position = UDim2.fromOffset((x1 + x2) / 2, (py[i] + py[i + 1]) / 2)
-                    s.Rotation = math.deg(math.atan2(dy, dx))
-                end
-                if fill then
-                    for i = 1, n do
-                        cols[i].Position = UDim2.fromOffset((i - 1) * step, py[i])
-                        cols[i].Size = UDim2.fromOffset(step + 0.6, h - py[i])
-                    end
-                end
-            end
-            return obj
-        end
-        local function range(vals, minSpan) -- batas atas/bawah grafik (ada ruang kosong di atas dan bawah)
-            local lo, hi = math.huge, -math.huge
-            for _, v in ipairs(vals) do lo, hi = math.min(lo, v), math.max(hi, v) end
-            local span = math.max(hi - lo, minSpan) * 1.3
-            local mid = (hi + lo) / 2
-            return mid - span / 2, mid + span / 2
-        end
-
-        ---------------- isi BAR ----------------
-        local NN = 16
-        local fpsCol = Color3.fromRGB(236, 239, 247)
-        sxN(bar, 23, {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(54, OH / 2), ZIndex = 3})
-        vline(bar, 95, 11, 26)
-        lbl(bar, "FPS", 107, 6, 60, 12, 9, 2, T.mid)
-        local bFps = lbl(bar, "--", 107, 18, 80, 22, 16, 4, fpsCol)
-        local bFpsSpark = spark(bar, 142, 15, 40, 22, NN, true, 3)
-        vline(bar, 194, 11, 26)
-        lbl(bar, "PING", 207, 6, 60, 12, 9, 2, T.mid)
-        local bPing = lbl(bar, "--", 207, 18, 80, 22, 16, 4, fpsCol)
-        local bSig = sigBars(bar, 267, 35, 3.6, 2, {5, 8.5, 11.5, 15}, 3)
-        vline(bar, 300, 11, 26)
-        lbl(bar, "MEMORY", 312, 6, 70, 12, 9, 2, T.mid)
-        local bMem = lbl(bar, "--", 312, 18, 80, 22, 16, 4, fpsCol)
-        chipIcon(bar, 376, OH / 2, 17, 3)
-        local chevB = new("TextButton", {Name = "Expand", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(423, OH / 2), Size = UDim2.fromOffset(28, 28), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 6}, bar)
-        local chev = mkIcon(chevB, "chevron", 15, WHITE, {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Rotation = 180, ZIndex = 7})
-
-        ---------------- isi PANEL ----------------
-        local CX = {16.5, 121.5, 222.5}
-        vline(panel, 109, 12, 60)
-        vline(panel, 210, 12, 60)
-        for _, c in ipairs({{16, 84}, {121, 80}, {222, 82}}) do hline(panel, c[1], 44, c[2]) end
-        lbl(panel, "FPS", CX[1], 13.5, 60, 12, 8, 2, T.mid)
-        local pFps = lbl(panel, "--", CX[1], 24, 40, 17, 14, 4, fpsCol)
-        local pFpsSpark = spark(panel, 49, 22.5, 49, 14, NN, true, 3)
-        lbl(panel, "1% Low", CX[1], 47.5, 60, 12, 8, 2, T.mid)
-        local pLow = lbl(panel, "--", CX[1], 58, 40, 17, 14, 4, fpsCol)
-        local pLowSpark = spark(panel, 49, 58.5, 49, 13, NN, true, 3)
-        lbl(panel, "PING", CX[2], 13.5, 60, 12, 8, 2, T.mid)
-        local pPing = lbl(panel, "--", CX[2], 24, 60, 17, 14, 4, fpsCol)
-        local pSig = sigBars(panel, 183.5, 37, 2.8, 1.5, {4, 7, 10, 13}, 3)
-        lbl(panel, "Packet Loss", CX[2], 47.5, 70, 12, 8, 2, T.mid)
-        local pLoss = lbl(panel, "--", CX[2], 58, 40, 17, 14, 4, fpsCol)
-        local pLossSpark = spark(panel, 157, 62, 42, 12, NN, false, 3)
-        lbl(panel, "MEMORY", CX[3], 13.5, 60, 12, 8, 2, T.mid)
-        local pMem = lbl(panel, "--", CX[3], 24, 40, 17, 14, 4, fpsCol)
-        local pMemBar = meter(panel, 268, 34.5, 38, 3)
-        lbl(panel, "GPU Usage", CX[3], 47.5, 70, 12, 8, 2, T.mid)
-        local pGpu = lbl(panel, "--", CX[3], 58, 40, 17, 14, 4, fpsCol)
-        local pGpuBar = meter(panel, 268, 68, 38, 3)
-
-        ---------------- cat tema ----------------
-        local function paintBars(bars, lit, bad)
-            local col = bad == 2 and T.bad or (bad == 1 and T.warn or bannerTint(T.accent))
-            for i, b in ipairs(bars) do b.BackgroundColor3 = (i <= lit) and col or PILL_OFF end
-        end
-        local lastPing = 0
-        local function paintAll()
-            paintFrames()
-            local lit = lastPing <= 0 and 1 or (lastPing < 60 and 4 or (lastPing < 110 and 3 or (lastPing < 180 and 2 or 1)))
-            local bad = lastPing >= 300 and 2 or (lastPing >= 180 and 1 or 0)
-            paintBars(bSig, lit, bad)
-            paintBars(pSig, lit, bad)
-        end
-        paintAll()
-        themeFns[#themeFns + 1] = paintAll
-
-        ---------------- data live ----------------
-        local fpsH, lowH, pingH, lossH = {}, {}, {}, {}
-        for i = 1, NN do fpsH[i], lowH[i], pingH[i], lossH[i] = 60, 60, 40, 0 end
-        local ft, ftN, pingWin = {}, 0, {}
-        local frames, acc, tickS = 0, 0, 0.5
-        local expanded = false
-        local function getPing()
-            local ok, v = pcall(function() return STAT.Network.ServerStatsItem["Data Ping"]:GetValue() end)
-            if ok and type(v) == "number" then return v end
-            ok, v = pcall(function() return LPL:GetNetworkPing() * 1000 end)
-            return (ok and type(v) == "number") and v or 0
-        end
-        local function push(h, v) table.remove(h, 1) h[NN] = v end
-        local function memParts(mb)
-            if mb >= 1024 then return string.format("%.1f", mb / 1024), "GB" end
-            return tostring(math.floor(mb + 0.5)), "MB"
-        end
-
-        local function update(fps)
-            local ping = math.floor(getPing() + 0.5)
-            lastPing = ping
-            -- 1% low = rata-rata fps dari 1% frame terburuk (jendela ~600 frame terakhir)
-            local arr, n = {}, 0
-            for i = 1, math.min(#ft, 600) do
-                local v = ft[i]
-                if v and v > 0 then n = n + 1 arr[n] = v end
-            end
-            local low = fps
-            if n >= 10 then
-                table.sort(arr, function(a, b) return a > b end)
-                local k = math.max(1, math.ceil(n * 0.01))
-                local s = 0
-                for i = 1, k do s = s + arr[i] end
-                low = math.min(fps, math.floor(k / s + 0.5))
-            end
-            -- packet loss (PERKIRAAN): sampel ping yang tidak valid / melonjak jauh di atas median, dari 40 sampel terakhir
-            pingWin[#pingWin + 1] = ping
-            if #pingWin > 40 then table.remove(pingWin, 1) end
-            local sorted = {}
-            for i, p in ipairs(pingWin) do sorted[i] = p end
-            table.sort(sorted)
-            local med = sorted[math.ceil(#sorted / 2)] or 0
-            local lost = 0
-            for _, p in ipairs(pingWin) do
-                if p <= 0 or p > math.max(350, med * 4) then lost = lost + 1 end
-            end
-            local loss = lost / math.max(#pingWin, 1) * 100
-            local okm, mem = pcall(function() return STAT:GetTotalMemoryUsageMb() end)
-            mem = (okm and type(mem) == "number") and mem or 0
-            local okg, gms = pcall(function() return STAT.RenderGPUFrameTime end)
-            local gpu = nil
-            if okg and type(gms) == "number" and gms > 0 then
-                if gms < 0.2 then gms = gms * 1000 end -- jaga-jaga kalau satuannya detik
-                gpu = math.clamp(gms / (1000 / math.max(fps, 1)) * 100, 0, 100)
-            end
-
-            push(fpsH, fps) push(lowH, low) push(pingH, ping) push(lossH, loss)
-            local fcol = fps >= 20 and fpsCol or T.bad
-            bFps.TextColor3 = fcol
-            bFps.Text = tostring(fps)
-            bPing.Text = val(tostring(ping), "ms", 10)
-            local mv, mu = memParts(mem)
-            bMem.Text = val(mv, mu, 10)
-            local lit = ping <= 0 and 1 or (ping < 60 and 4 or (ping < 110 and 3 or (ping < 180 and 2 or 1)))
-            local bad = ping >= 300 and 2 or (ping >= 180 and 1 or 0)
-            paintBars(bSig, lit, bad)
-            local lo, hi = range(fpsH, 24)
-            bFpsSpark.draw(fpsH, lo, hi)
-
-            if expanded then
-                pFps.TextColor3 = fcol
-                pFps.Text = tostring(fps)
-                pLow.Text = tostring(low)
-                pPing.Text = val(tostring(ping), "ms", 9)
-                pLoss.Text = val(loss < 10 and (loss == 0 and "0" or string.format("%.1f", loss)) or tostring(math.floor(loss + 0.5)), "%", 9)
-                pMem.Text = val(mv, mu, 9)
-                pGpu.Text = gpu and val(tostring(math.floor(gpu + 0.5)), "%", 9) or "N/A"
-                paintBars(pSig, lit, bad)
-                pMemBar(mem / 6144)
-                pGpuBar(gpu and gpu / 100 or 0)
-                pFpsSpark.draw(fpsH, lo, hi)
-                local l2, h2 = range(lowH, 24)
-                pLowSpark.draw(lowH, l2, h2)
-                local l3, h3 = range(lossH, 6)
-                pLossSpark.draw(lossH, l3, h3)
-            end
-        end
-
-        bind(RunService.Heartbeat, function(dt)
-            if not holder.Visible then return end
-            frames, acc = frames + 1, acc + dt
-            ftN = ftN % 600 + 1
-            ft[ftN] = dt
-            if acc < tickS then return end
-            local fps = math.floor(frames / acc + 0.5)
-            frames, acc = 0, 0
-            update(fps)
-        end)
-
-        ---------------- posisi, tarik, buka/tutup panel ----------------
-        local ovX, ovY = tonumber(F.OvX), tonumber(F.OvY)
-        local locked = false
-        local function ovLayout()
-            if not ovX or not ovY then ovX, ovY = 64, 8 end
-            local sw, sh = OW * ovScale.Scale, OH * ovScale.Scale
-            ovX = math.clamp(ovX, 0, math.max(0, virt.X - sw))
-            ovY = math.clamp(ovY, 0, math.max(0, virt.Y - sh))
-            holder.Position = UDim2.fromOffset(ovX, ovY)
-        end
-        local function drag(h)
-            track(h,
-                function() return Vector2.new(ovX or 64, ovY or 8) end,
-                function(dx, dy, st, moved)
-                    if moved and st and not locked then
-                        ovX, ovY = st.X + dx / rootScale.Scale, st.Y + dy / rootScale.Scale
-                        ovLayout()
-                    end
-                end,
-                function(moved)
-                    if moved and not locked then
-                        F.OvX, F.OvY = math.floor(ovX), math.floor(ovY)
-                        persist()
-                    end
-                end)
-        end
-        drag(bar)
-        drag(panel)
-
-        local ptok = 0
-        local function setExpanded(v, instant)
-            expanded = v and true or false
-            ptok = ptok + 1
-            local my = ptok
-            play(chev.inst, {Rotation = expanded and 180 or 0}, 0.2)
-            local rest, hidden = UDim2.fromOffset(PXO, OH - 2), UDim2.fromOffset(PXO, OH - 14)
-            if expanded then
-                panel.Visible = true
-                if not (instant or NOANIM) then
-                    panel.Position = hidden
-                    play(panel, {Position = rest}, 0.25)
-                end
-                frames, acc = 0, 0
-            elseif instant or NOANIM then
-                panel.Visible = false
-            else
-                play(panel, {Position = hidden}, 0.18, QUINT, Enum.EasingDirection.In)
-                task.delay(aT(0.2), function() if ptok == my then panel.Visible = false end end)
-            end
-        end
-        chevB.MouseButton1Click:Connect(function()
-            setExpanded(not expanded)
-            F.OvExpanded = expanded
-            if Reg.OvExpanded then Reg.OvExpanded:Set(expanded) end
-            persist()
-        end)
-
-        ---------------- API ----------------
-        function Overlay.Show(v)
-            v = v and true or false
-            holder.Visible = v
-            if v then frames, acc = 0, 0 ovLayout() end
-        end
-        function Overlay.IsVisible() return holder.Visible end
-        function Overlay.Toggle()
-            local v = not holder.Visible
-            Overlay.Show(v)
-            F.FpsOverlay = v
-            if Reg.FpsOverlay then Reg.FpsOverlay:Set(v) end
-            persist()
-        end
-        function Overlay.Expand(v, instant) setExpanded(v, instant) end
-        function Overlay.SetScale(pct)
-            ovScale.Scale = math.clamp((tonumber(pct) or 90) / 100, 0.5, 1.6)
-            ovLayout()
-        end
-        function Overlay.SetRate(name) tickS = (name == "Fast") and 0.25 or ((name == "Slow") and 1 or 0.5) end
-        function Overlay.Lock(v) locked = v and true or false end
-        function Overlay.ResetPos()
-            ovX, ovY = nil, nil
-            F.OvX, F.OvY = nil, nil
-            ovLayout()
-            persist()
-        end
-        Overlay.Layout = ovLayout
-        ovLayout()
-    end
-    Overlay.init()
-    Overlay.init = nil
-    do -- posisi overlay ikut dihitung ulang saat ukuran layar / skala berubah
-        local prev = layoutLauncher
-        layoutLauncher = function() prev() Overlay.Layout() end
-    end
-    function Window:FPSOverlay(v)
-        if v == nil then v = not Overlay.IsVisible() end
-        Overlay.Show(v)
-        F.FpsOverlay = v and true or false
-        if Reg.FpsOverlay then Reg.FpsOverlay:Set(v and true or false) end
-        persist()
-    end
-    Window.Overlay = Overlay
-
-    ------------------------------------------------------------------
-    -- SETTINGS (halaman tersembunyi, dibuka lewat tombol "Settings" di kiri bawah) - 5 sub-tab:
+    -- SETTINGS (halaman tersembunyi, dibuka lewat tombol "Settings" di kiri bawah) - 4 sub-tab:
     -- General | Appearance | Performance | Notifications
     ------------------------------------------------------------------
     function Window._buildSettings() -- dibungkus fungsi supaya jatah 200 variabel lokal CreateWindow tidak habis
@@ -5083,7 +4760,6 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             local defs = {
                 {"UITheme", "RooX"}, {"UIPill", true}, {"UIPillScale", 100}, {"UIBlur", false}, {"UIBlurSize", 18},
                 {"StartMode", "Open menu"}, {"NotifToasts", true}, {"NotifPos", "Bottom right"}, {"NotifDurPct", 100}, {"NotifLoad", true},
-                {"FpsOverlay", false}, {"OvExpanded", true}, {"OvScale", 90}, {"OvRate", "Normal"}, {"OvLock", false},
                 {"FpsCap", "Default"}, {"Render3D", false},
             }
             for _, d in ipairs(defs) do
@@ -5092,7 +4768,6 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             end
             NOANIM = true
             if Reg.OptMode then pcall(function() Reg.OptMode:Set("Balanced", false) end) end
-            Overlay.ResetPos()
             persist()
         end
         local function twoTap(btnRef, idleDesc, action) -- tombol berbahaya: tap sekali = minta konfirmasi, tap lagi (dalam 3 detik) = jalan
@@ -5356,31 +5031,13 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
 
         ---------------- PERFORMANCE ----------------
         local pf = S:SubTab({Title = "Performance", Icon = "zap"})
-        local p1 = pf:Accordion({Title = "FPS Overlay", Icon = "gauge", Column = 1})
-        p1:Toggle({Title = "FPS Overlay", Desc = "Show the stats pill while gaming", Flag = "FpsOverlay", Default = false,
-            Callback = function(v) Overlay.Show(v) end})
-        p1:Toggle({Title = "Expanded details", Desc = "1% low, packet loss and GPU usage", Flag = "OvExpanded", Default = true,
-            Callback = function(v) Overlay.Expand(v, booting) end})
-        p1:Slider({Title = "Overlay size", Desc = "Scale of the stats pill", Flag = "OvScale", Min = 60, Max = 140, Step = 5, Suffix = "%", Default = 90,
-            Callback = function(v) Overlay.SetScale(v) end})
-        p1:Dropdown({Title = "Update rate", Desc = "How often the numbers refresh", Flag = "OvRate", Options = {"Fast", "Normal", "Slow"}, Default = "Normal",
-            Callback = function(v) Overlay.SetRate(v) end})
-        p1:Toggle({Title = "Lock position", Desc = "Stop the pill from being dragged", Flag = "OvLock", Default = false,
-            Callback = function(v) Overlay.Lock(v) end})
-        p1:Keybind({Title = "Overlay key", Desc = "Show or hide the pill", Flag = "OvKey", Callback = function() Overlay.Toggle() end})
-        p1:Button({Title = "Reset position", Desc = "Move the pill back to the top-left", Callback = function()
-            Overlay.ResetPos()
-            notify("FPS Overlay", "Position reset", T.accent, 1.8)
-        end})
-
         local p2 = pf:Accordion({Title = "Optimization", Icon = "zap", Column = 2})
-        p2:Dropdown({Title = "Optimization mode", Desc = "Performance = no animation, no blur, slow overlay", Flag = "OptMode",
+        p2:Dropdown({Title = "Optimization mode", Desc = "Performance = no animation, no blur", Flag = "OptMode",
             Options = {"Performance", "Balanced", "Quality"}, Default = "Balanced",
             Callback = function(v)
                 if booting then return end
                 local fast = (v == "Performance")
                 if fast and Reg.UIBlur then Reg.UIBlur:Set(false, true) end
-                if Reg.OvRate then Reg.OvRate:Set(fast and "Slow" or ((v == "Quality") and "Fast" or "Normal"), true) end
                 notify("Optimization", v .. " mode applied", T.accent, 2)
             end})
         local capChanged = false
@@ -6131,12 +5788,6 @@ BANNER_B64S = [[ ]]
 PILL.B = [[ ]]
 PILL.T = [[ ]]
 PILL.S = [[ ]]
--- OV.BB / OV.BT = bar overlay 1228x247 (body putih+alpha / tint halo+bingkai) | OV.PB / OV.PT = panel overlay 889x305. Bingkai polos tanpa logo, jangan diedit.
-OV.BB = [[ ]]
-OV.BT = [[ ]]
-OV.PB = [[ ]]
-OV.PT = [[ ]]
-
 -- KEY SYSTEM: gambar untuk ROOXHUB:KeySystem. Logo = logo N + tulisan ROOXHUB (PNG alpha), Art = gambar anime (JPEG, tepi memudar ke warna panel 14,14,17). Ditulis ke folder ROOXHUB_HUB lewat writefile/getcustomasset.
 ROOXHUB.KeyAssets = {
     Logo = [[ ]],
