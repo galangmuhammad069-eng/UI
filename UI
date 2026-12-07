@@ -2968,15 +2968,21 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             local desc = o.Desc or o.SubText
             local val = (o.Default ~= nil) and tostring(o.Default) or ""
             if type(F[flag]) == "string" then val = F[flag] end
-            local f = row(desc and 70 or 56)
+            local fy = desc and 34 or 20
+            local boxH = o.Multiline and math.max(tonumber(o.Height) or 90, 30) or 30
+            local f = row(fy + boxH + 6)
             text(f, {Text = tostring(title), Size = UDim2.new(1, 0, 0, 14), W = 3, TextSize = 11, TextColor3 = T.text})
-            local fy = 20
             if desc then
                 text(f, {Text = tostring(desc), Position = UDim2.fromOffset(0, 15), Size = UDim2.new(1, 0, 0, 12), TextSize = 9, W = 1, TextColor3 = T.faint})
-                fy = 34
             end
             local _, box = inputBox(f, {text = val, placeholder = o.Placeholder or "Type here...", clear = o.ClearOnFocus,
-                wrap = {Position = UDim2.fromOffset(0, fy), Size = UDim2.new(1, 0, 0, 30)}})
+                wrap = {Position = UDim2.fromOffset(0, fy), Size = UDim2.new(1, 0, 0, boxH)}})
+            if o.Multiline then
+                box.MultiLine = true
+                box.TextWrapped = true
+                box.TextYAlignment = Enum.TextYAlignment.Top
+                box.TextXAlignment = XL
+            end
             local function out(x) if o.Numeric then return tonumber(x) end return x end
             local function norm(x)
                 if not o.Numeric then return x end
@@ -3001,18 +3007,19 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             end
             box.FocusLost:Connect(function(enter)
                 local nv = norm(box.Text)
-                box.Text, val, F[flag] = nv, nv, nv
-                persist()
+                box.Text, val = nv, nv
+                if not o.NoSave then F[flag] = nv persist() end
                 if o.Callback and not o.Live and (enter or nv ~= before) then
                     local v = out(nv)
                     if v ~= nil then safe(o.Callback, v) end
                 end
             end)
-            F[flag] = val
+            if not o.NoSave then F[flag] = val end
             local obj = {Value = val}
             function obj:Set(v, fire)
                 val = tostring(v)
-                box.Text, obj.Value, F[flag] = val, val, val
+                box.Text, obj.Value = val, val
+                if not o.NoSave then F[flag] = val end
                 if fire then local r = out(val) if r ~= nil then safe(o.Callback, r) end end
             end
             function obj:Get() return out(box.Text) end
@@ -3439,6 +3446,24 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             if r then pcall(function() r:Set(val, true) end) end
         end
         return true
+    end
+    function Window:ImportConfig(str)
+        if type(str) ~= "string" or str == "" then return false, "config kosong" end
+        local ok, d = pcall(function() return Http:JSONDecode(str) end)
+        if not ok or type(d) ~= "table" then return false, "JSON tidak valid" end
+        local feats = (type(d.Features) == "table") and d.Features or d
+        local n = 0
+        for flag, val in pairs(feats) do
+            local r = Reg[flag]
+            if r then pcall(function() r:Set(val, true) end) n = n + 1 end
+        end
+        persist()
+        return true, n
+    end
+    function Window:ImportConfigFromClipboard()
+        local ok, v = pcall(function() return getclipboard and getclipboard() or nil end)
+        if not (ok and type(v) == "string" and v ~= "") then return false, "clipboard tidak tersedia" end
+        return Window:ImportConfig(v)
     end
     function Window:Destroy() gui:Destroy() end
 
@@ -5111,6 +5136,19 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                 notify("Config", ok and ("Loaded " .. n) or tostring(err), ok and T.ok or T.bad, 2)
             end},
         })
+
+        local gi = gen:Accordion({Title = "Import", Icon = "upload", Column = 2})
+        local imp = gi:Textbox({Title = "Paste config", Desc = "Tempel JSON hasil 'Copy config', lalu tekan Import",
+            Multiline = true, Height = 90, Placeholder = '{"Features": { ... }}', NoSave = true})
+        gi:Button({Title = "Import config", Callback = function()
+            local ok, res = Window:ImportConfig(tostring(imp:Get() or ""))
+            if ok then
+                imp:Set("")
+                notify("Config", "Imported " .. tostring(res) .. " settings", T.ok, 2)
+            else
+                notify("Config", tostring(res), T.bad, 2.5)
+            end
+        end})
 
         local g3 = gen:Accordion({Title = "Maintenance", Icon = "folder", Column = 1})
         g3:Button({Title = "Clear image cache", Desc = "Remove downloaded logo and banner files", Callback = function()
