@@ -4087,7 +4087,18 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
             --   { "rules": { ".read": true, ".write": true } }  lalu Publish. Copy URL database ke CHAT_URL / C.ChatUrl. Selesai.
             do
                 local NAME = LP.DisplayName -- hanya display name. Mau username? ganti jadi LP.Name
-                local GAME = game.Name -- nama game, dikirim bersama tiap pesan
+                local GAME -- nama game asli (di-resolve sekali lewat MarketplaceService, bukan game.Name yang bisa "Ugc")
+                local function gameName()
+                    if GAME then return GAME end
+                    GAME = tostring(game.Name or "")
+                    local ok, inf = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId) end)
+                    if ok and type(inf) == "table" and type(inf.Name) == "string" and inf.Name ~= "" then
+                        GAME = inf.Name
+                    elseif curName and curName ~= "" and not curName:match("^%d+$") then
+                        GAME = curName -- cadangan: nama game yang sudah di-resolve saat CreateWindow
+                    end
+                    return GAME
+                end
                 local base = (tostring(C.ChatUrl or CHAT_URL or ""):gsub("/+$", ""))
                 local httpReq = (syn and syn.request) or (http and http.request) or http_request or request or (fluxus and fluxus.request)
                 local cv = root
@@ -4278,7 +4289,7 @@ local dragLogo = new("Frame", {Name = "LogoArea", Size = UDim2.new(0, SIDE_W - 1
                     if not msg:find("%S") or base == "" or not httpReq then return end
                     box.Text = ""
                     task.spawn(function()
-                        local ok = fb("POST", "chat.json", {u = LP.UserId, n = NAME, m = msg, t = {[".sv"] = "timestamp"}, g = GAME})
+                        local ok = fb("POST", "chat.json", {u = LP.UserId, n = NAME, m = msg, t = {[".sv"] = "timestamp"}, g = gameName()})
                         if ok then poll() else
                             setStatus(false)
                             if box.Text == "" then box.Text = msg end
